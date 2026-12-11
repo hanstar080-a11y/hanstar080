@@ -387,8 +387,13 @@
           <span class="inline-flex items-center gap-1 text-stone-600"><span class="w-2.5 h-2.5 rounded-full bg-slate-500 inline-block"></span>미완등 그 외</span>
           <span class="inline-flex items-center gap-1 text-stone-600"><span class="w-2.5 h-2.5 rounded-full bg-pink-500 inline-block"></span>찜한 산</span>
         </div>
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <span id="mapSelectedBanner" class="hidden text-xs font-semibold text-emerald-900 bg-emerald-100/80 px-2.5 py-1 rounded-full"></span>
+          <div id="kakaoMapTypeControls" class="hidden inline-flex items-center rounded-lg bg-stone-200/70 p-0.5 text-[11px]">
+            <button id="kakaoTypeRoadBtn" type="button" class="px-2 py-0.5 rounded-md font-bold bg-white text-emerald-900 shadow-sm transition">일반</button>
+            <button id="kakaoTypeSkyBtn" type="button" class="px-2 py-0.5 rounded-md font-semibold text-stone-600 hover:text-stone-900 transition">스카이뷰</button>
+            <button id="kakaoTypeTerrainBtn" type="button" class="px-2 py-0.5 rounded-md font-semibold text-stone-600 hover:text-stone-900 transition">지형도</button>
+          </div>
           <button id="mapFitAllBtn" type="button" class="px-2.5 py-1 rounded-lg bg-white border border-stone-200 hover:border-emerald-600 text-xs font-semibold text-stone-700 transition">전체 보기</button>
           <button id="mapFocusOriginBtn" type="button" class="px-2.5 py-1 rounded-lg bg-white border border-stone-200 hover:border-emerald-600 text-xs font-semibold text-stone-700 transition">출발지 주변</button>
         </div>
@@ -1795,21 +1800,150 @@
     }
 
     // ===========================
-    // 6. Interactive Leaflet Map (Keyless ArcGIS World_Topo_Map)
+    // 6. Interactive Map (Kakao Maps Primary + Automatic Leaflet Fallback)
     // ===========================
+    const KAKAO_MAP_APP_KEY = 'c0964a7099949050d5d051f8678be815';
+    let mapEngine = 'none'; // 'kakao' | 'leaflet' | 'none'
+    let pendingMapList = null;
+
+    // Leaflet state
     let mapInstance = null;
     let markersLayer = null;
     let originMarker = null;
     let routeLine = null;
     let markerById = {};
 
-    function fitKoreaMapBounds() {
-      if (!mapInstance) return;
-      mapInstance.fitBounds([[33.15, 125.9], [38.55, 129.6]], { padding: [12, 12], maxZoom: 7 });
+    // Kakao Map state
+    let kakaoMap = null;
+    let kakaoMarkerOverlays = [];
+    let kakaoOriginOverlay = null;
+    let kakaoRoutePolyline = null;
+    let kakaoActivePopup = null;
+    let kakaoMarkerDataById = {};
+    let kakaoIsSkyview = false;
+    let kakaoTerrainOn = false;
+
+    function buildMountainPopupHtml(m, includeCloseBtn = false) {
+      const isPlus = m.category === 'bac100plus';
+      const isCustom = m.category === 'custom';
+      const badgeText = isCustom
+        ? `🌲 그 외 · ${escapeHtml(m.addedBy || '사용자')}`
+        : (isPlus ? '명산 100+' : '100대 명산');
+      const statusText = m.isVisited
+        ? (isCustom ? '🩵 그 외 완등' : (isPlus ? '🔵 100+ 완등' : '🟢 100대 완등'))
+        : (m.isWishlisted ? '❤️ 찜한 산' : '미완등');
+      const badgeStyle = isCustom
+        ? 'background:#CFFAFE;color:#0E7490'
+        : (isPlus ? 'background:#F3E8FF;color:#6D28D9' : 'background:#ECFDF5;color:#065F46');
+      const statusColor = m.isVisited
+        ? (isCustom ? '#0891B2' : (isPlus ? '#2563EB' : '#059669'))
+        : (m.isWishlisted ? '#DB2777' : '#64748B');
+      const closeBtn = includeCloseBtn
+        ? `<button type="button" onclick="window.__closeKakaoPopup()" style="margin-left:4px;width:20px;height:20px;border-radius:9999px;border:none;background:#F1F5F9;color:#475569;font-size:13px;font-weight:800;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;" title="닫기">×</button>`
+        : '';
+
+      return `
+        <div style="min-width:220px;max-width:265px;font-family:'Noto Sans KR',sans-serif;white-space:normal;${includeCloseBtn ? 'background:#FFFFFF;border-radius:14px;padding:12px 14px;box-shadow:0 12px 30px -6px rgba(0,0,0,0.28);border:1px solid #E2E8F0;' : ''}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
+            <span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px;${badgeStyle};">${badgeText}</span>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <span style="font-size:11px;font-weight:700;color:${statusColor};">${statusText}</span>
+              ${closeBtn}
+            </div>
+          </div>
+          <div style="font-size:14px;font-weight:800;color:#1C2420;margin-bottom:2px;">${m.name} <span style="font-size:11px;font-weight:500;color:#64748B;">${m.peak} · ${m.height}m</span></div>
+          <div style="font-size:11px;color:#047857;font-weight:700;margin-bottom:4px;">🚗 ${state.origin.name}에서 ${m.dist.label} (${m.dist.driveText})</div>
+          <div style="font-size:11px;color:#4B5563;margin-bottom:8px;line-height:1.4;">⚡ <strong>인증 꿀코스:</strong> ${m.shortDuration}<br/>${m.certOnly.slice(0, 62)}${m.certOnly.length > 62 ? '...' : ''}</div>
+          <div style="display:flex;gap:6px;">
+            <button type="button" onclick="window.__openModalFromMap(${m.id})" style="flex:1;padding:5px 8px;border-radius:8px;background:#1B4332;color:#fff;font-size:11px;font-weight:700;border:none;cursor:pointer;">상세/코스 보기</button>
+            <button type="button" onclick="window.__toggleWishFromMap(${m.id})" style="padding:5px 8px;border-radius:8px;background:${m.isWishlisted ? '#FDF2F8' : '#F8FAFC'};color:${m.isWishlisted ? '#BE185D' : '#475569'};font-size:11px;font-weight:700;border:1px solid ${m.isWishlisted ? '#F9A8D4' : '#CBD5E1'};cursor:pointer;">${m.isWishlisted ? '❤️ 찜' : '♡ 찜'}</button>
+            <button type="button" onclick="window.__toggleFromMap(${m.id})" style="padding:5px 8px;border-radius:8px;background:#F1F5F9;color:#1E293B;font-size:11px;font-weight:700;border:1px solid #CBD5E1;cursor:pointer;">${m.isVisited ? '해제' : '체크'}</button>
+          </div>
+        </div>
+      `;
     }
 
-    function initMap() {
-      if (typeof L === 'undefined' || mapInstance) return;
+    function fitKoreaMapBounds() {
+      if (mapEngine === 'kakao' && kakaoMap && window.kakao && kakao.maps) {
+        const bounds = new kakao.maps.LatLngBounds(
+          new kakao.maps.LatLng(33.15, 125.9),
+          new kakao.maps.LatLng(38.55, 129.6)
+        );
+        kakaoMap.setBounds(bounds);
+      } else if (mapEngine === 'leaflet' && mapInstance) {
+        mapInstance.fitBounds([[33.15, 125.9], [38.55, 129.6]], { padding: [12, 12], maxZoom: 7 });
+      }
+    }
+
+    function focusOriginOnMap() {
+      if (mapEngine === 'kakao' && kakaoMap && window.kakao && kakao.maps) {
+        kakaoMap.setCenter(new kakao.maps.LatLng(state.origin.lat, state.origin.lng));
+        kakaoMap.setLevel(7);
+      } else if (mapEngine === 'leaflet' && mapInstance) {
+        mapInstance.setView([state.origin.lat, state.origin.lng], 10);
+      }
+    }
+
+    function relayoutMap() {
+      if (mapEngine === 'kakao' && kakaoMap) {
+        setTimeout(() => kakaoMap.relayout(), 60);
+      } else if (mapEngine === 'leaflet' && mapInstance) {
+        setTimeout(() => mapInstance.invalidateSize(), 60);
+      }
+    }
+
+    function updateKakaoTypeButtonsUI() {
+      const roadBtn = document.getElementById('kakaoTypeRoadBtn');
+      const skyBtn = document.getElementById('kakaoTypeSkyBtn');
+      const terrainBtn = document.getElementById('kakaoTypeTerrainBtn');
+      if (!roadBtn || !skyBtn || !terrainBtn) return;
+      roadBtn.className = `px-2 py-0.5 rounded-md transition ${!kakaoIsSkyview ? 'font-bold bg-white text-emerald-900 shadow-sm' : 'font-semibold text-stone-600 hover:text-stone-900'}`;
+      skyBtn.className = `px-2 py-0.5 rounded-md transition ${kakaoIsSkyview ? 'font-bold bg-white text-emerald-900 shadow-sm' : 'font-semibold text-stone-600 hover:text-stone-900'}`;
+      terrainBtn.className = `px-2 py-0.5 rounded-md transition ${kakaoTerrainOn ? 'font-bold bg-emerald-700 text-white shadow-sm' : 'font-semibold text-stone-600 hover:text-stone-900'}`;
+    }
+
+    function initKakaoMapInstance() {
+      if (mapEngine !== 'none') return;
+      const container = document.getElementById('mountainMap');
+      if (!container || !window.kakao || !kakao.maps) {
+        initLeafletMapFallback();
+        return;
+      }
+      try {
+        container.innerHTML = '';
+        kakaoMap = new kakao.maps.Map(container, {
+          center: new kakao.maps.LatLng(35.85, 127.75),
+          level: 13
+        });
+        kakaoMap.setZoomable(false); // Prevent accidental page scroll hijack; use zoom buttons
+        const zoomControl = new kakao.maps.ZoomControl();
+        kakaoMap.addControl(zoomControl, kakao.maps.ControlPosition.RIGHT);
+
+        kakao.maps.event.addListener(kakaoMap, 'click', () => {
+          closeKakaoPopup();
+        });
+
+        mapEngine = 'kakao';
+        const typeCtrl = document.getElementById('kakaoMapTypeControls');
+        if (typeCtrl) typeCtrl.classList.remove('hidden');
+        updateKakaoTypeButtonsUI();
+        fitKoreaMapBounds();
+
+        if (pendingMapList) {
+          renderMapMarkers(pendingMapList);
+        } else {
+          renderMapMarkers(getFilteredMountains());
+        }
+      } catch (e) {
+        initLeafletMapFallback();
+      }
+    }
+
+    function initLeafletMapFallback() {
+      if (mapEngine !== 'none' || typeof L === 'undefined') return;
+      const container = document.getElementById('mountainMap');
+      if (!container) return;
+      container.innerHTML = '';
       mapInstance = L.map('mountainMap', {
         center: [35.85, 127.75],
         zoom: 6,
@@ -1822,11 +1956,102 @@
       }).addTo(mapInstance);
 
       markersLayer = L.layerGroup().addTo(mapInstance);
+      mapEngine = 'leaflet';
       fitKoreaMapBounds();
+
+      if (pendingMapList) {
+        renderMapMarkers(pendingMapList);
+      } else {
+        renderMapMarkers(getFilteredMountains());
+      }
+    }
+
+    function initMap() {
+      if (mapEngine !== 'none') return;
+      if (!KAKAO_MAP_APP_KEY) {
+        initLeafletMapFallback();
+        return;
+      }
+
+      let settled = false;
+      const fallbackTimer = setTimeout(() => {
+        if (!settled && mapEngine === 'none') {
+          settled = true;
+          initLeafletMapFallback();
+        }
+      }, 3500);
+
+      if (window.kakao && window.kakao.maps) {
+        settled = true;
+        clearTimeout(fallbackTimer);
+        kakao.maps.load(initKakaoMapInstance);
+        return;
+      }
+
+      const script = document.createElement('script');
+      script.src = `https://dapi.kakao.com/v2/maps/sdk.js?appkey=${encodeURIComponent(KAKAO_MAP_APP_KEY)}&autoload=false`;
+      script.async = true;
+      script.onload = () => {
+        if (settled) return;
+        if (window.kakao && window.kakao.maps) {
+          settled = true;
+          clearTimeout(fallbackTimer);
+          kakao.maps.load(initKakaoMapInstance);
+        } else {
+          settled = true;
+          clearTimeout(fallbackTimer);
+          initLeafletMapFallback();
+        }
+      };
+      script.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(fallbackTimer);
+        initLeafletMapFallback();
+      };
+      document.head.appendChild(script);
+    }
+
+    function closeKakaoPopup() {
+      if (kakaoActivePopup) {
+        kakaoActivePopup.setMap(null);
+        kakaoActivePopup = null;
+      }
+    }
+
+    function openKakaoPopupFor(m) {
+      if (mapEngine !== 'kakao' || !kakaoMap || !window.kakao || !kakao.maps) return;
+      closeKakaoPopup();
+      const wrap = document.createElement('div');
+      wrap.innerHTML = buildMountainPopupHtml(m, true);
+      wrap.addEventListener('click', (e) => e.stopPropagation());
+      kakaoActivePopup = new kakao.maps.CustomOverlay({
+        position: new kakao.maps.LatLng(Number(m.lat), Number(m.lng)),
+        content: wrap,
+        yAnchor: 1.12,
+        zIndex: 40
+      });
+      kakaoActivePopup.setMap(kakaoMap);
     }
 
     function drawOriginMarker() {
-      if (!mapInstance) return;
+      if (mapEngine === 'kakao' && kakaoMap && window.kakao && kakao.maps) {
+        if (kakaoOriginOverlay) {
+          kakaoOriginOverlay.setMap(null);
+        }
+        const el = document.createElement('div');
+        el.innerHTML = `<div title="출발지: ${escapeHtml(state.origin.name)}" style="width:18px;height:18px;border-radius:9999px;background:#E11D48;border:3px solid #FFFFFF;box-shadow:0 2px 8px rgba(0,0,0,0.45);cursor:pointer;"></div>`;
+        kakaoOriginOverlay = new kakao.maps.CustomOverlay({
+          position: new kakao.maps.LatLng(state.origin.lat, state.origin.lng),
+          content: el,
+          yAnchor: 0.5,
+          zIndex: 25
+        });
+        kakaoOriginOverlay.setMap(kakaoMap);
+        return;
+      }
+
+      if (mapEngine !== 'leaflet' || !mapInstance) return;
       if (originMarker) {
         mapInstance.removeLayer(originMarker);
       }
@@ -1842,7 +2067,34 @@
     }
 
     function drawRouteLineTo(mountain) {
-      if (!mapInstance) return;
+      if (mapEngine === 'kakao' && kakaoMap && window.kakao && kakao.maps) {
+        if (kakaoRoutePolyline) {
+          kakaoRoutePolyline.setMap(null);
+          kakaoRoutePolyline = null;
+        }
+        if (!mountain) {
+          document.getElementById('mapSelectedBanner').classList.add('hidden');
+          return;
+        }
+        const dist = getDistanceInfo(mountain);
+        kakaoRoutePolyline = new kakao.maps.Polyline({
+          path: [
+            new kakao.maps.LatLng(state.origin.lat, state.origin.lng),
+            new kakao.maps.LatLng(Number(mountain.lat), Number(mountain.lng))
+          ],
+          strokeWeight: 3,
+          strokeColor: mountain.category === 'bac100plus' ? '#7C3AED' : '#059669',
+          strokeOpacity: 0.9,
+          strokeStyle: 'shortdash'
+        });
+        kakaoRoutePolyline.setMap(kakaoMap);
+        const banner = document.getElementById('mapSelectedBanner');
+        banner.textContent = `${state.origin.name} → ${mountain.name} (${dist.label} · ${dist.driveText})`;
+        banner.classList.remove('hidden');
+        return;
+      }
+
+      if (mapEngine !== 'leaflet' || !mapInstance) return;
       if (routeLine) {
         mapInstance.removeLayer(routeLine);
         routeLine = null;
@@ -1868,7 +2120,62 @@
     }
 
     function renderMapMarkers(list) {
-      if (!mapInstance || !markersLayer) return;
+      pendingMapList = list;
+      if (mapEngine === 'none') return;
+
+      if (mapEngine === 'kakao' && kakaoMap && window.kakao && kakao.maps) {
+        kakaoMarkerOverlays.forEach(ov => ov.setMap(null));
+        kakaoMarkerOverlays = [];
+        kakaoMarkerDataById = {};
+        closeKakaoPopup();
+        drawOriginMarker();
+
+        list.forEach(m => {
+          const lat = Number(m.lat);
+          const lng = Number(m.lng);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+          const isPlus = m.category === 'bac100plus';
+          const isCustom = m.category === 'custom';
+          const fill = m.isVisited
+            ? (isCustom ? '#0891B2' : (isPlus ? '#2563EB' : '#059669'))
+            : (m.isWishlisted ? '#EC4899' : (isCustom ? '#64748B' : (isPlus ? '#8B5CF6' : '#D97706')));
+          const size = m.isWishlisted && !m.isVisited ? 16 : (isCustom ? 15 : (isPlus ? 14 : 13));
+
+          const dot = document.createElement('div');
+          dot.title = `${m.name} (${m.height}m)`;
+          dot.style.cssText = `width:${size}px;height:${size}px;border-radius:9999px;background:${fill};border:2px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.35);cursor:pointer;transition:transform 0.12s ease;`;
+          dot.addEventListener('mouseenter', () => { dot.style.transform = 'scale(1.25)'; });
+          dot.addEventListener('mouseleave', () => { dot.style.transform = 'scale(1)'; });
+          dot.addEventListener('click', (e) => {
+            e.stopPropagation();
+            state.mapFocusedId = m.id;
+            drawRouteLineTo(m);
+            openKakaoPopupFor(m);
+          });
+
+          const overlay = new kakao.maps.CustomOverlay({
+            position: new kakao.maps.LatLng(lat, lng),
+            content: dot,
+            yAnchor: 0.5,
+            zIndex: m.isWishlisted ? 15 : 10
+          });
+          overlay.setMap(kakaoMap);
+          kakaoMarkerOverlays.push(overlay);
+          kakaoMarkerDataById[m.id] = m;
+        });
+
+        if (state.mapFocusedId) {
+          const found = list.find(x => x.id === state.mapFocusedId);
+          if (found) {
+            drawRouteLineTo(found);
+          } else {
+            drawRouteLineTo(null);
+          }
+        }
+        return;
+      }
+
+      if (mapEngine !== 'leaflet' || !mapInstance || !markersLayer) return;
       markersLayer.clearLayers();
       markerById = {};
       drawOriginMarker();
@@ -1893,36 +2200,7 @@
           fillOpacity: 0.94
         });
 
-        const badgeText = isCustom
-          ? `🌲 그 외 · ${escapeHtml(m.addedBy || '사용자')}`
-          : (isPlus ? '명산 100+' : '100대 명산');
-        const statusText = m.isVisited
-          ? (isCustom ? '🩵 그 외 완등' : (isPlus ? '🔵 100+ 완등' : '🟢 100대 완등'))
-          : (m.isWishlisted ? '❤️ 찜한 산' : '미완등');
-        const badgeStyle = isCustom
-          ? 'background:#CFFAFE;color:#0E7490'
-          : (isPlus ? 'background:#F3E8FF;color:#6D28D9' : 'background:#ECFDF5;color:#065F46');
-        const statusColor = m.isVisited
-          ? (isCustom ? '#0891B2' : (isPlus ? '#2563EB' : '#059669'))
-          : (m.isWishlisted ? '#DB2777' : '#64748B');
-        const popupHtml = `
-          <div style="min-width:210px;max-width:250px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:4px;">
-              <span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px;${badgeStyle};">${badgeText}</span>
-              <span style="font-size:11px;font-weight:700;color:${statusColor};">${statusText}</span>
-            </div>
-            <div style="font-size:14px;font-weight:800;color:#1C2420;margin-bottom:2px;">${m.name} <span style="font-size:11px;font-weight:500;color:#64748B;">${m.peak} · ${m.height}m</span></div>
-            <div style="font-size:11px;color:#047857;font-weight:700;margin-bottom:4px;">🚗 ${state.origin.name}에서 ${m.dist.label} (${m.dist.driveText})</div>
-            <div style="font-size:11px;color:#4B5563;margin-bottom:8px;line-height:1.4;">⚡ <strong>인증 꿀코스:</strong> ${m.shortDuration}<br/>${m.certOnly.slice(0, 62)}${m.certOnly.length > 62 ? '...' : ''}</div>
-            <div style="display:flex;gap:6px;">
-              <button type="button" onclick="window.__openModalFromMap(${m.id})" style="flex:1;padding:5px 8px;border-radius:8px;background:#1B4332;color:#fff;font-size:11px;font-weight:700;border:none;cursor:pointer;">상세/코스 보기</button>
-              <button type="button" onclick="window.__toggleWishFromMap(${m.id})" style="padding:5px 8px;border-radius:8px;background:${m.isWishlisted ? '#FDF2F8' : '#F8FAFC'};color:${m.isWishlisted ? '#BE185D' : '#475569'};font-size:11px;font-weight:700;border:1px solid ${m.isWishlisted ? '#F9A8D4' : '#CBD5E1'};cursor:pointer;">${m.isWishlisted ? '❤️ 찜' : '♡ 찜'}</button>
-              <button type="button" onclick="window.__toggleFromMap(${m.id})" style="padding:5px 8px;border-radius:8px;background:#F1F5F9;color:#1E293B;font-size:11px;font-weight:700;border:1px solid #CBD5E1;cursor:pointer;">${m.isVisited ? '해제' : '체크'}</button>
-            </div>
-          </div>
-        `;
-
-        marker.bindPopup(popupHtml);
+        marker.bindPopup(buildMountainPopupHtml(m, false));
         marker.on('click', () => {
           state.mapFocusedId = m.id;
           drawRouteLineTo(m);
@@ -1943,26 +2221,39 @@
 
     function focusMountainOnMap(id) {
       const m = ALL_MOUNTAINS.find(x => x.id === id);
-      if (!m || !mapInstance) return;
+      if (!m || mapEngine === 'none') return;
 
       if (!state.mapOpen) {
         state.mapOpen = true;
         document.getElementById('mapPanel').classList.remove('hidden');
         document.getElementById('toggleMapLabel').textContent = '지도 접기';
-        setTimeout(() => mapInstance.invalidateSize(), 60);
+        relayoutMap();
       }
 
       state.mapFocusedId = id;
       drawRouteLineTo(m);
 
-      const bounds = L.latLngBounds([
-        [state.origin.lat, state.origin.lng],
-        [m.lat, m.lng]
-      ]);
-      mapInstance.fitBounds(bounds, { padding: [55, 55], maxZoom: 12 });
-
-      if (markerById[id]) {
-        markerById[id].openPopup();
+      if (mapEngine === 'kakao' && kakaoMap && window.kakao && kakao.maps) {
+        const bounds = new kakao.maps.LatLngBounds();
+        bounds.extend(new kakao.maps.LatLng(state.origin.lat, state.origin.lng));
+        bounds.extend(new kakao.maps.LatLng(Number(m.lat), Number(m.lng)));
+        kakaoMap.setBounds(bounds, 55, 55, 55, 55);
+        const enriched = kakaoMarkerDataById[id] || {
+          ...m,
+          dist: getDistanceInfo(m),
+          isVisited: Boolean(state.visited[m.id]?.completed),
+          isWishlisted: Boolean(state.wishlist && state.wishlist[m.id])
+        };
+        openKakaoPopupFor(enriched);
+      } else if (mapEngine === 'leaflet' && mapInstance) {
+        const bounds = L.latLngBounds([
+          [state.origin.lat, state.origin.lng],
+          [m.lat, m.lng]
+        ]);
+        mapInstance.fitBounds(bounds, { padding: [55, 55], maxZoom: 12 });
+        if (markerById[id]) {
+          markerById[id].openPopup();
+        }
       }
       document.getElementById('mapPanel').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -1975,6 +2266,9 @@
     };
     window.__toggleWishFromMap = function(id) {
       toggleMountainWishlist(id);
+    };
+    window.__closeKakaoPopup = function() {
+      closeKakaoPopup();
     };
 
     // ===========================
@@ -3897,9 +4191,7 @@
           state.mapFocusedId = null;
           drawRouteLineTo(null);
           renderAll();
-          if (mapInstance) {
-            fitKoreaMapBounds();
-          }
+          fitKoreaMapBounds();
         });
       });
 
@@ -3908,22 +4200,50 @@
         state.mapOpen = !state.mapOpen;
         document.getElementById('mapPanel').classList.toggle('hidden', !state.mapOpen);
         document.getElementById('toggleMapLabel').textContent = state.mapOpen ? '지도 접기' : '지도 펼치기';
-        if (state.mapOpen && mapInstance) {
-          setTimeout(() => mapInstance.invalidateSize(), 60);
+        if (state.mapOpen) {
+          relayoutMap();
         }
       });
 
       document.getElementById('mapFitAllBtn').addEventListener('click', () => {
-        if (!mapInstance) return;
         state.mapFocusedId = null;
         drawRouteLineTo(null);
+        closeKakaoPopup();
         fitKoreaMapBounds();
       });
 
       document.getElementById('mapFocusOriginBtn').addEventListener('click', () => {
-        if (!mapInstance) return;
-        mapInstance.setView([state.origin.lat, state.origin.lng], 10);
+        focusOriginOnMap();
       });
+
+      // Kakao Map Type Toggle Buttons (일반 / 스카이뷰 / 지형도)
+      const roadBtn = document.getElementById('kakaoTypeRoadBtn');
+      const skyBtn = document.getElementById('kakaoTypeSkyBtn');
+      const terrainBtn = document.getElementById('kakaoTypeTerrainBtn');
+      if (roadBtn && skyBtn && terrainBtn) {
+        roadBtn.addEventListener('click', () => {
+          if (mapEngine !== 'kakao' || !kakaoMap) return;
+          kakaoIsSkyview = false;
+          kakaoMap.setMapTypeId(kakao.maps.MapTypeId.ROADMAP);
+          updateKakaoTypeButtonsUI();
+        });
+        skyBtn.addEventListener('click', () => {
+          if (mapEngine !== 'kakao' || !kakaoMap) return;
+          kakaoIsSkyview = true;
+          kakaoMap.setMapTypeId(kakao.maps.MapTypeId.HYBRID);
+          updateKakaoTypeButtonsUI();
+        });
+        terrainBtn.addEventListener('click', () => {
+          if (mapEngine !== 'kakao' || !kakaoMap) return;
+          kakaoTerrainOn = !kakaoTerrainOn;
+          if (kakaoTerrainOn) {
+            kakaoMap.addOverlayMapTypeId(kakao.maps.MapTypeId.TERRAIN);
+          } else {
+            kakaoMap.removeOverlayMapTypeId(kakao.maps.MapTypeId.TERRAIN);
+          }
+          updateKakaoTypeButtonsUI();
+        });
+      }
 
       // Search
       const searchInput = document.getElementById('searchInput');
