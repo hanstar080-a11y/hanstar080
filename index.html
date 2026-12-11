@@ -398,7 +398,7 @@
           <button id="mapFocusOriginBtn" type="button" class="px-2.5 py-1 rounded-lg bg-white border border-stone-200 hover:border-emerald-600 text-xs font-semibold text-stone-700 transition">출발지 주변</button>
         </div>
       </div>
-      <div id="mountainMap" style="height: 360px; width: 100%; z-index: 1;"></div>
+      <div id="mountainMap" style="height: 360px; width: 100%; z-index: 1; touch-action: none;"></div>
     </section>
 
     <!-- Filter & Control Panel -->
@@ -1915,7 +1915,7 @@
           center: new kakao.maps.LatLng(35.85, 127.75),
           level: 13
         });
-        kakaoMap.setZoomable(false); // Prevent accidental page scroll hijack; use zoom buttons
+        kakaoMap.setZoomable(true); // Enable pinch-to-zoom on mobile & wheel zoom on desktop
         const zoomControl = new kakao.maps.ZoomControl();
         kakaoMap.addControl(zoomControl, kakao.maps.ControlPosition.RIGHT);
 
