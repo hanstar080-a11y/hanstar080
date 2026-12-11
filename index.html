@@ -465,6 +465,8 @@
           <button data-quick="near" type="button" class="quick-pill px-2.5 py-1 rounded-full text-xs font-medium border border-stone-200 bg-stone-50 text-stone-700 hover:border-emerald-500 transition">🚗 100km 이내 당일치기</button>
           <button data-quick="easy" type="button" class="quick-pill px-2.5 py-1 rounded-full text-xs font-medium border border-stone-200 bg-stone-50 text-stone-700 hover:border-emerald-500 transition">🥾 난이도 하 (초보 추천)</button>
           <button data-quick="short" type="button" class="quick-pill px-2.5 py-1 rounded-full text-xs font-medium border border-stone-200 bg-stone-50 text-stone-700 hover:border-emerald-500 transition">⏱️ 보통 3시간 이내</button>
+          <button data-quick="cablecar" type="button" class="quick-pill px-2.5 py-1 rounded-full text-xs font-medium border border-stone-200 bg-stone-50 text-stone-700 hover:border-emerald-500 transition">🚡 케이블카·곤돌라</button>
+          <button data-quick="highPeak" type="button" class="quick-pill px-2.5 py-1 rounded-full text-xs font-medium border border-stone-200 bg-stone-50 text-stone-700 hover:border-emerald-500 transition">⛰️ 1,000m 이상 고산</button>
           <button id="resetFiltersBtn" type="button" class="hidden px-2.5 py-1 rounded-full text-xs font-medium text-rose-600 hover:bg-rose-50 transition">필터 초기화</button>
         </div>
         <p class="text-xs text-stone-500">표시 중: <strong id="resultCount" class="text-emerald-900">100</strong>개 산</p>
@@ -493,6 +495,22 @@
         </table>
       </div>
     </section>
+
+    <!-- Pagination / Load More Bar -->
+    <div id="paginationBar" class="hidden mt-5 flex flex-col sm:flex-row items-center justify-between gap-3 bg-white rounded-2xl border border-stone-200/90 px-4 py-3 shadow-sm">
+      <p id="paginationInfo" class="text-xs font-medium text-stone-600">표시 중: <strong class="text-emerald-900">6</strong> / 100개 산</p>
+      <div class="flex flex-wrap items-center justify-center gap-2">
+        <button id="loadMoreBtn" type="button" class="px-4 py-2 rounded-xl bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold shadow-sm transition">
+          + 6개 더 보기
+        </button>
+        <button id="showAllListBtn" type="button" class="px-3.5 py-2 rounded-xl bg-stone-100 hover:bg-stone-200 text-stone-700 text-xs font-bold border border-stone-200 transition">
+          전체 펼치기
+        </button>
+        <button id="collapseListBtn" type="button" class="hidden px-3.5 py-2 rounded-xl bg-white hover:bg-stone-50 text-stone-600 text-xs font-bold border border-stone-200 transition">
+          6개만 보기
+        </button>
+      </div>
+    </div>
 
     <section id="statsView" class="hidden space-y-5"></section>
 
@@ -1542,6 +1560,8 @@
       quickFilter: 'none',
       sortBy: 'dateDesc',
       viewMode: 'grid',
+      visibleCount: 6,
+      _lastFilterKey: '',
       mapOpen: true,
       selectedMountainId: null,
       photoUploadPublic: false,
@@ -1738,6 +1758,8 @@
         if (state.quickFilter === 'near' && (m.dist.isFlight || m.dist.km > 100)) return false;
         if (state.quickFilter === 'easy' && m.diff !== '하') return false;
         if (state.quickFilter === 'short' && m.durationMin > 180) return false;
+        if (state.quickFilter === 'cablecar' && !/케이블카|곤돌라|모노레일/.test(`${m.certOnly} ${m.easiest} ${m.shortest} ${m.general}`)) return false;
+        if (state.quickFilter === 'highPeak' && m.height < 1000) return false;
 
         if (q) {
           const hay = `${m.name} ${m.peak} ${m.city} ${m.region} ${m.general} ${m.easiest} ${m.shortest} ${m.certOnly} ${m.bestTime} ${m.seasons.join(' ')}`.toLowerCase();
@@ -2354,11 +2376,9 @@
                 </div>
               </div>
 
-              <!-- Course Previews -->
-              <div class="space-y-1 text-xs text-stone-600 mb-3">
-                <p class="line-clamp-1"><strong class="text-violet-800">⚡인증:</strong> ${m.certOnly}</p>
-                <p class="line-clamp-1"><strong class="text-stone-800">일반:</strong> ${m.general}</p>
-                <p class="line-clamp-1"><strong class="text-sky-800">쉬운:</strong> ${m.easiest}</p>
+              <!-- Compact Course Preview -->
+              <div class="text-xs text-stone-600 mb-2.5">
+                <p class="line-clamp-1"><strong class="text-violet-800">⚡인증 꿀코스:</strong> ${m.certOnly}</p>
               </div>
             </div>
 
@@ -2707,27 +2727,64 @@
       // Update map markers to reflect current filtered list & origin
       renderMapMarkers(list);
 
+      const PAGE_SIZE = 6;
+      const filterKey = `${state.categoryTab}|${state.regionFilter}|${state.statusFilter}|${state.seasonFilter}|${state.quickFilter}|${state.sortBy}|${state.searchQuery.trim()}`;
+      if (state._lastFilterKey !== filterKey) {
+        state._lastFilterKey = filterKey;
+        state.visibleCount = PAGE_SIZE;
+      }
+
       const gridEl = document.getElementById('gridView');
       const tableEl = document.getElementById('tableView');
       const statsEl = document.getElementById('statsView');
       const emptyEl = document.getElementById('emptyState');
+      const pageBar = document.getElementById('paginationBar');
 
       gridEl.classList.add('hidden');
       tableEl.classList.add('hidden');
       statsEl.classList.add('hidden');
       emptyEl.classList.add('hidden');
+      if (pageBar) pageBar.classList.add('hidden');
+
+      const visibleList = list.slice(0, state.visibleCount);
 
       if (state.viewMode === 'stats') {
         statsEl.classList.remove('hidden');
         renderStatsView();
       } else if (list.length === 0) {
         emptyEl.classList.remove('hidden');
-      } else if (state.viewMode === 'grid') {
-        gridEl.classList.remove('hidden');
-        renderGrid(list);
       } else {
-        tableEl.classList.remove('hidden');
-        renderTable(list);
+        if (state.viewMode === 'grid') {
+          gridEl.classList.remove('hidden');
+          renderGrid(visibleList);
+        } else {
+          tableEl.classList.remove('hidden');
+          renderTable(visibleList);
+        }
+
+        if (pageBar && list.length > PAGE_SIZE) {
+          pageBar.classList.remove('hidden');
+          const shown = visibleList.length;
+          const remaining = list.length - shown;
+          const infoEl = document.getElementById('paginationInfo');
+          const loadMoreBtn = document.getElementById('loadMoreBtn');
+          const showAllBtn = document.getElementById('showAllListBtn');
+          const collapseBtn = document.getElementById('collapseListBtn');
+          if (infoEl) {
+            infoEl.innerHTML = `표시 중: <strong class="text-emerald-900">${shown}</strong> / ${list.length}개 산 <span class="text-stone-400 ml-1">(지도에는 전체 ${list.length}개 표시)</span>`;
+          }
+          if (loadMoreBtn) {
+            loadMoreBtn.classList.toggle('hidden', remaining <= 0);
+            loadMoreBtn.textContent = `+ ${Math.min(PAGE_SIZE, remaining)}개 더 보기 (${remaining}개 남음)`;
+          }
+          if (showAllBtn) {
+            showAllBtn.classList.toggle('hidden', remaining <= 0);
+            showAllBtn.textContent = `전체 펼치기 (${list.length}개)`;
+          }
+          if (collapseBtn) {
+            collapseBtn.classList.toggle('hidden', shown <= PAGE_SIZE);
+          }
+        }
       }
 
       if (window.lucide) {
@@ -4533,6 +4590,31 @@
       const hasAnyCompleted = Object.values(state.visited || {}).some(v => v && v.completed);
       if (!hasAnyCompleted && state.sortBy === 'dateDesc') {
         state.sortBy = 'distAsc';
+      }
+
+      // Pagination / Load More Listeners
+      const loadMoreBtn = document.getElementById('loadMoreBtn');
+      if (loadMoreBtn) {
+        loadMoreBtn.addEventListener('click', () => {
+          state.visibleCount += 6;
+          renderAll();
+        });
+      }
+      const showAllListBtn = document.getElementById('showAllListBtn');
+      if (showAllListBtn) {
+        showAllListBtn.addEventListener('click', () => {
+          state.visibleCount = 9999;
+          renderAll();
+        });
+      }
+      const collapseListBtn = document.getElementById('collapseListBtn');
+      if (collapseListBtn) {
+        collapseListBtn.addEventListener('click', () => {
+          state.visibleCount = 6;
+          renderAll();
+          const targetView = state.viewMode === 'table' ? document.getElementById('tableView') : document.getElementById('gridView');
+          if (targetView) targetView.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
       }
 
       // Floating TOP button scroll listener
