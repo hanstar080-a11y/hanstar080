@@ -509,7 +509,6 @@
       <p>※ 거리는 출발지 좌표에서 각 산 대표 들머리까지의 예상 도로 거리(직선거리 기반 도로 보정)입니다. 완등 체크와 메모, 출발지 설정은 이 브라우저에 자동 저장됩니다.</p>
       <button id="openResetModalBtn" type="button" class="text-stone-400 hover:text-rose-600 underline shrink-0 transition">전체 체크 기록 초기화</button>
     </footer>
-    <p class="mt-4 pb-2 text-center text-xs text-stone-400 font-medium">개발자: sinji3 &amp; SHINN</p>
   </main>
 
   <!-- Mountain Detail Modal -->
@@ -564,7 +563,7 @@
               언제 가면 좋을까?
             </p>
             <p id="modalSeasons" class="text-sm font-bold text-amber-950 mt-1">봄 · 가을</p>
-            <p id="modalBestTimeShort" class="text-xs text-amber-900/80 line-clamp-2 mt-0.5"></p>
+            <p id="modalBestTimeShort" class="text-[11px] text-amber-800/80 mt-0.5">아래 산행 포인트 참고</p>
           </div>
         </div>
 
@@ -1095,6 +1094,11 @@
     </div>
   </div>
 
+  <!-- Floating Scroll-to-Top Button -->
+  <button id="scrollTopBtn" type="button" title="맨 위로 이동" aria-label="맨 위로 이동" class="hidden fixed bottom-5 right-5 z-40 w-11 h-11 rounded-full bg-emerald-800 hover:bg-emerald-900 text-white shadow-lg border border-white/20 flex items-center justify-center transition-all duration-200 hover:-translate-y-0.5">
+    <i data-lucide="arrow-up" class="w-5 h-5"></i>
+  </button>
+
   <!-- Toast Container -->
   <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 pointer-events-none opacity-0 transition-all duration-300 translate-y-2">
     <div class="px-4 py-2.5 rounded-full bg-stone-900/95 text-white text-xs sm:text-sm font-medium shadow-lg flex items-center gap-2">
@@ -1546,9 +1550,25 @@
     };
 
     const GUEST_WISHLIST_KEY = 'bac100_guest_wishlist_v1';
+    const GUEST_VISITED_KEY = 'bac100_guest_visited_v1';
 
     function getVaultKey(email) {
       return `bac100_enc_vault_${email.trim().toLowerCase()}`;
+    }
+
+    function loadGuestVisited() {
+      const raw = storageRead(GUEST_VISITED_KEY);
+      if (!raw) return {};
+      try {
+        const obj = JSON.parse(raw);
+        return (obj && typeof obj === 'object') ? obj : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function saveGuestVisited() {
+      storageWrite(GUEST_VISITED_KEY, JSON.stringify(state.visited || {}));
     }
 
     function loadGuestWishlist() {
@@ -1581,7 +1601,11 @@
     }
 
     async function saveState() {
-      if (!state.currentUser || !state.activePassword) return;
+      if (!state.currentUser || !state.activePassword) {
+        saveGuestVisited();
+        saveGuestWishlist();
+        return;
+      }
       const badge = document.getElementById('cloudStatusBadge');
       if (badge && hasCloudApi()) badge.textContent = '☁️ Google Drive에 암호화 저장 중...';
       try {
@@ -1617,13 +1641,14 @@
         badge.textContent = hasCloudApi() ? `☁️ ${state.currentUser.name}님 Google Drive 클라우드 동기화됨` : `🔐 ${state.currentUser.name}님 로컬 암호화 잠금 해제됨`;
         badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-400/20 text-emerald-100 border border-emerald-300/30';
       } else {
-        badge.textContent = '🔒 비밀번호 로그인 시 내 기록 열람·저장';
+        badge.textContent = '💾 비로그인 체험 중 (이 브라우저 자동 저장 · 로그인 시 동기화)';
         badge.className = 'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-white/15 text-amber-200 border border-white/20';
       }
     }
 
     function loadState() {
       loadRegisteredAccounts();
+      state.visited = loadGuestVisited();
       state.wishlist = loadGuestWishlist();
       updateCloudStatusUI();
     }
@@ -1756,11 +1781,16 @@
     let routeLine = null;
     let markerById = {};
 
+    function fitKoreaMapBounds() {
+      if (!mapInstance) return;
+      mapInstance.fitBounds([[33.15, 125.9], [38.55, 129.6]], { padding: [12, 12], maxZoom: 7 });
+    }
+
     function initMap() {
       if (typeof L === 'undefined' || mapInstance) return;
       mapInstance = L.map('mountainMap', {
-        center: [36.55, 127.75],
-        zoom: 7,
+        center: [35.85, 127.75],
+        zoom: 6,
         scrollWheelZoom: false
       });
 
@@ -1770,6 +1800,7 @@
       }).addTo(mapInstance);
 
       markersLayer = L.layerGroup().addTo(mapInstance);
+      fitKoreaMapBounds();
     }
 
     function drawOriginMarker() {
@@ -1986,7 +2017,6 @@
     }
 
     function updateVisitDate(id, newDate) {
-      if (!requireGoogleLogin('방문 날짜 저장')) return;
       const m = ALL_MOUNTAINS.find(x => x.id === id);
       if (!m) return;
       const prev = state.visited[id] || { completed: true, date: '', dates: [], courseType: '인증 전용 꿀코스', memo: '' };
@@ -2011,7 +2041,6 @@
     }
 
     function addRevisitDate(id, newDate) {
-      if (!requireGoogleLogin('재방문 날짜 추가')) return;
       if (!newDate) {
         showToast('추가할 날짜를 선택해 주세요.');
         return;
@@ -2041,7 +2070,6 @@
     }
 
     function removeVisitDate(id, targetDate) {
-      if (!requireGoogleLogin('등반 날짜 삭제')) return;
       const prev = state.visited[id];
       if (!prev) return;
       const dates = getVisitDates(prev).filter(d => d !== targetDate);
@@ -2120,7 +2148,6 @@
 
     function toggleMountainVisit(id, event) {
       if (event) event.stopPropagation();
-      if (!requireGoogleLogin('완등 체크 및 클라우드 저장')) return;
       const m = ALL_MOUNTAINS.find(x => x.id === id);
       if (!m) return;
 
@@ -2228,18 +2255,21 @@
           ? base.filter(m => state.visited[m.id]?.completed).length
           : base.filter(m => m.region === r && state.visited[m.id]?.completed).length;
         const active = state.regionFilter === r;
+        const isEmpty = r !== '전체' && total === 0;
         return `
-          <button type="button" data-region="${r}" class="region-pill px-2.5 py-1 rounded-full text-xs font-semibold transition border ${
-            active
-              ? 'bg-emerald-900 text-white border-emerald-900 shadow-sm'
-              : 'bg-white text-stone-700 border-stone-200 hover:border-emerald-500'
+          <button type="button" data-region="${r}" ${isEmpty ? 'disabled' : ''} class="region-pill px-2.5 py-1 rounded-full text-xs font-semibold transition border ${
+            isEmpty
+              ? 'bg-stone-50 text-stone-400 border-stone-200 opacity-45 cursor-not-allowed'
+              : (active
+                ? 'bg-emerald-900 text-white border-emerald-900 shadow-sm'
+                : 'bg-white text-stone-700 border-stone-200 hover:border-emerald-500')
           }">
             ${r} <span class="opacity-75 font-normal">${done}/${total}</span>
           </button>
         `;
       }).join('');
 
-      container.querySelectorAll('.region-pill').forEach(btn => {
+      container.querySelectorAll('.region-pill:not(:disabled)').forEach(btn => {
         btn.addEventListener('click', () => {
           state.regionFilter = btn.dataset.region;
           renderAll();
@@ -2735,7 +2765,7 @@
       document.getElementById('modalDuration').textContent = m.duration;
       document.getElementById('modalShortDuration').textContent = `⚡ 인증 최단 ${m.shortDuration}`;
       document.getElementById('modalSeasons').textContent = m.seasons.join(' · ');
-      document.getElementById('modalBestTimeShort').textContent = m.bestTime;
+      document.getElementById('modalBestTimeShort').textContent = `${m.seasons.length}개 계절 추천 · 하단 상세`;
 
       document.getElementById('modalCertCourse').textContent = m.certOnly;
       document.getElementById('modalCertTimeTag').textContent = `왕복 ${m.shortDuration}`;
@@ -3811,7 +3841,7 @@
           drawRouteLineTo(null);
           renderAll();
           if (mapInstance) {
-            mapInstance.setView([36.45, 127.75], 7);
+            fitKoreaMapBounds();
           }
         });
       });
@@ -3830,7 +3860,7 @@
         if (!mapInstance) return;
         state.mapFocusedId = null;
         drawRouteLineTo(null);
-        mapInstance.setView([36.45, 127.75], 7);
+        fitKoreaMapBounds();
       });
 
       document.getElementById('mapFocusOriginBtn').addEventListener('click', () => {
@@ -4005,7 +4035,6 @@
       });
 
       document.getElementById('saveLogBtn').addEventListener('click', () => {
-        if (!requireGoogleLogin('산행 기록 저장')) return;
         if (state.selectedMountainId === null) return;
         const id = state.selectedMountainId;
         const prev = state.visited[id] || { completed: false };
@@ -4103,7 +4132,6 @@
 
       // Reset Confirmation Modal
       document.getElementById('openResetModalBtn').addEventListener('click', () => {
-        if (!requireGoogleLogin('클라우드 기록 초기화')) return;
         document.getElementById('resetModal').classList.remove('hidden');
       });
       document.getElementById('cancelResetBtn').addEventListener('click', () => {
@@ -4112,6 +4140,7 @@
       document.getElementById('confirmResetBtn').addEventListener('click', () => {
         state.visited = {};
         state.wishlist = {};
+        saveGuestVisited();
         saveGuestWishlist();
         saveState();
         document.getElementById('resetModal').classList.add('hidden');
@@ -4166,8 +4195,9 @@
             const name = nameInput || email.split('@')[0];
             state.currentUser = { email, name };
             state.activePassword = password;
-            state.visited = {};
-            state.origin = { ...DEFAULT_ORIGIN };
+            // Preserve any guest checkmarks & wishlist created before signing up
+            state.visited = { ...loadGuestVisited(), ...(state.visited || {}) };
+            state.wishlist = { ...loadGuestWishlist(), ...(state.wishlist || {}) };
             await saveState();
             if (!state.registeredAccounts.find(a => a.email === email)) {
               state.registeredAccounts.unshift({ email, name });
@@ -4189,7 +4219,11 @@
               const name = decrypted.name || cloudRes.name || email.split('@')[0];
               state.currentUser = { email, name };
               state.activePassword = password;
-              state.visited = (decrypted.visited && typeof decrypted.visited === 'object') ? decrypted.visited : {};
+              state.visited = {
+                ...loadGuestVisited(),
+                ...((decrypted.visited && typeof decrypted.visited === 'object') ? decrypted.visited : {})
+              };
+              saveGuestVisited();
               state.wishlist = {
                 ...loadGuestWishlist(),
                 ...((decrypted.wishlist && typeof decrypted.wishlist === 'object') ? decrypted.wishlist : {})
@@ -4255,7 +4289,7 @@
         clearMobileAutoLogin();
         state.currentUser = null;
         state.activePassword = null;
-        state.visited = {};
+        state.visited = loadGuestVisited();
         state.wishlist = loadGuestWishlist();
         state.origin = { ...DEFAULT_ORIGIN };
         closeAccountModal();
@@ -4495,6 +4529,23 @@
         }
       });
 
+      // Smart default sort: if user has 0 completed records, start with nearest distance
+      const hasAnyCompleted = Object.values(state.visited || {}).some(v => v && v.completed);
+      if (!hasAnyCompleted && state.sortBy === 'dateDesc') {
+        state.sortBy = 'distAsc';
+      }
+
+      // Floating TOP button scroll listener
+      const scrollTopBtn = document.getElementById('scrollTopBtn');
+      if (scrollTopBtn) {
+        window.addEventListener('scroll', () => {
+          scrollTopBtn.classList.toggle('hidden', window.scrollY < 400);
+        }, { passive: true });
+        scrollTopBtn.addEventListener('click', () => {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        });
+      }
+
       applyDarkMode(storageRead('bac100_dark_mode') === '1');
       document.getElementById('sortSelect').value = state.sortBy;
       updateViewModeButtons();
@@ -4517,7 +4568,11 @@
         const name = decrypted.name || cloudRes.name || saved.name || email.split('@')[0];
         state.currentUser = { email, name };
         state.activePassword = saved.password;
-        state.visited = (decrypted.visited && typeof decrypted.visited === 'object') ? decrypted.visited : {};
+        state.visited = {
+          ...loadGuestVisited(),
+          ...((decrypted.visited && typeof decrypted.visited === 'object') ? decrypted.visited : {})
+        };
+        saveGuestVisited();
         state.wishlist = {
           ...loadGuestWishlist(),
           ...((decrypted.wishlist && typeof decrypted.wishlist === 'object') ? decrypted.wishlist : {})
