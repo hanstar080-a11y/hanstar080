@@ -2311,6 +2311,7 @@
         introTimer = 2.1;
         introWaitEnter = (st.type === 'tetris' || st.type === 'fortress');
         ui.titleOverlay.classList.add('hidden');
+        ui.pwOverlay.classList.add('hidden');
         ui.pauseOverlay.classList.add('hidden');
         ui.initialOverlay.classList.add('hidden');
         ui.hofOverlay.classList.add('hidden');
@@ -6762,8 +6763,27 @@
       ui.openPwBtn.addEventListener('click', () => openPasswordModal(null));
       ui.pwSubmitBtn.addEventListener('click', submitPassword);
       ui.pwCancelBtn.addEventListener('click', closePasswordModal);
+      ui.startBtn.addEventListener('click', () => {
+        audio.init();
+        startNewGame(selectedStageIdx);
+      });
       ui.introEnterBtn.addEventListener('click', startStageFromIntro);
       ui.openHofBtn.addEventListener('click', () => { lastAddedRecordId = null; openHallOfFame(); });
+      document.querySelectorAll('.initial-slot').forEach((slotEl) => {
+        const slotIdx = parseInt(slotEl.dataset.slot, 10) || 0;
+        slotEl.querySelector('.up-btn').addEventListener('click', () => {
+          activeSlot = slotIdx;
+          stepInitialChar(slotIdx, 1);
+        });
+        slotEl.querySelector('.down-btn').addEventListener('click', () => {
+          activeSlot = slotIdx;
+          stepInitialChar(slotIdx, -1);
+        });
+        slotEl.querySelector('.slot-char').addEventListener('click', () => {
+          activeSlot = slotIdx;
+          renderInitialSlots();
+        });
+      });
       ui.submitInitialBtn.addEventListener('click', submitInitialRecord);
       ui.hofCloseBtn.addEventListener('click', () => { ui.hofOverlay.classList.add('hidden'); ui.titleOverlay.classList.remove('hidden'); gameState = 'TITLE'; });
       ui.hofResetBtn.addEventListener('click', () => ui.resetConfirmBox.classList.add('show'));
